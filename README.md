@@ -346,3 +346,183 @@ executor.submit(() -> {
     }
 });
 ```
+
+---
+
+## Java Exceptions: Checked vs. Unchecked
+
+You don't need to memorize a giant list—you can tell them apart using one simple rule of thumb based on why the error happens, plus a few quick checks in your IDE.
+
+### 1. The Practical Rule of Thumb ("Whose Fault Is It?")
+
+Java designers separated exceptions based on whether the problem is outside your code's control or a bug in your code:
+
+* **Checked Exceptions = External Environment Problems**
+  These happen even when your code is written perfectly. They involve things outside your program, like files, networks, or databases.
+  * **Examples:** File doesn't exist (`FileNotFoundException`), network drops (`IOException`), database fails (`SQLException`), or a thread is interrupted (`InterruptedException`).
+* **Unchecked Exceptions = Programming Bugs**
+  These happen because of a mistake in your code logic that you should fix rather than catch.
+  * **Examples:** Calling a method on `null` (`NullPointerException`), dividing by zero (`ArithmeticException`), going past an array's end (`ArrayIndexOutOfBoundsException`), or passing bad data (`IllegalArgumentException`).
+
+### 2. How to Check in Your Code Editor (IDE)
+
+In daily programming, developers don't memorize lists—they let their editor (IntelliJ, Eclipse, VS Code) tell them:
+
+* **Hover over the method:** When you call a method (like `FileReader()`), hover your mouse over it. If the popup signature shows `throws IOException`, it is almost always a checked exception.
+* **Go to Definition:** `Ctrl+Click` (or `Cmd+Click`) on the exception name to open its source file. Look at the top line:
+  * `extends RuntimeException` (or a child of it) → **Unchecked**
+  * `extends Exception` (and not `RuntimeException`) → **Checked**
+
+### 3. The Most Common Ones to Know
+
+While there are dozens of exceptions in Java, 90% of what you will see in real projects comes down to this short list:
+
+| Common Checked Exceptions | Common Unchecked Exceptions |
+| :--- | :--- |
+| `IOException` | `NullPointerException` |
+| `FileNotFoundException` | `IllegalArgumentException` |
+| `SQLException` | `IndexOutOfBoundsException` |
+| `ClassNotFoundException` | `ArithmeticException` |
+| `InterruptedException` | `NumberFormatException` |
+| `ParseException` | `ClassCastException` |
+
+### 4. When Exceptions Happen vs. When They Are Checked
+
+All exceptions actually happen at **runtime**—the difference is when the compiler checks that you have a backup plan for them.
+
+A common misconception is that "checked exceptions happen at compile time." Neither type actually occurs during compilation because your code isn't running yet. Instead, the timing refers to when the rules are enforced.
+
+#### How the Timing Works
+
+| Aspect | Checked Exceptions | Unchecked Exceptions |
+| :--- | :--- | :--- |
+| **When the error happens** | At runtime (when the program is running). | At runtime (when the program is running). |
+| **When the compiler checks your code** | At compile time. The compiler blocks you from building the app until you write a `try-catch` or `throws` plan. | Never. The compiler assumes your logic is fine and lets you build the app without forcing any `try-catch` blocks. |
+| **What happens if you don't handle it** | Your code fails to compile (you cannot even start the program). | Your code compiles fine, and the program crashes at runtime when it hits the bug. |
+
+#### Why This Timing Difference Matters in Real Life
+
+* **Safety for risky operations (Checked):** Because the compiler forces you to handle checked exceptions before the program can even run, you cannot accidentally forget that a file might be missing or a network might drop. It forces you to write recovery logic (like showing a `"File not found"` message to the user) upfront.
+* **Cleaner code without clutter (Unchecked):** Imagine if you had to write `try-catch` around every single division (`/`) or every object call (`.`) in case something was `null` or `0`. Your code would become unreadable. Leaving unchecked exceptions to runtime keeps code clean and lets bugs surface immediately during testing so you can fix the root logic.
+
+> **A Simple Analogy**
+> * **Checked Exception:** Like an airport security check before boarding. They verify you have a parachute (`try-catch`) before you are allowed to take off (compile).
+> * **Unchecked Exception:** Like forgetting to tie your shoelaces. Nobody stops you at the door (compile time), so you walk out fine, and you only trip (crash) while you are actually running (runtime).
+
+---
+
+## FastAPI (`async`/`await`) vs. Java (`ExecutorService`)
+
+| Feature | FastAPI (`async`/`await`) | Java (`ExecutorService`) |
+| :--- | :--- | :--- |
+| **Core Model** | Asynchronous Event Loop (Cooperative) | Multi-threading (Preemptive) |
+| **Number of Threads** | Usually 1 main thread handling thousands of tasks. | A pool of multiple OS threads (e.g., 10 or 50 threads). |
+| **When Switching Happens** | Explicitly when your code hits an `await` keyword. | Automatically at any microsecond, decided by the OS/JVM. |
+| **Cost of Switching** | Extremely cheap (just swapping function pointers in memory). | Expensive (OS must save/load CPU registers and thread stacks). |
+| **Best Use Case** | High I/O workloads (APIs, database queries, network calls). | CPU-heavy calculations or traditional blocking I/O. |
+
+### When `ExecutorService` Switches Context
+
+Unlike FastAPI—where you control the exact pause points with `await`—you do not control when `ExecutorService` switches tasks. Switching happens in two ways:
+
+1. **OS Time-Slicing (Preemption):** If you have 20 active threads running on an 8-core CPU, the operating system rapidly pauses and resumes threads every few milliseconds so every task gets a fair turn on the CPU. This can happen mid-line in your code.
+2. **Blocking Operations:** If a thread in the pool hits a blocking call—like `Thread.sleep()`, reading a file, or waiting on a slow database response—the OS puts that thread to sleep and immediately assigns the CPU core to another runnable thread in the pool.
+
+---
+
+## `ThreadPoolExecutor` Incident: Why `AbortPolicy` Caused the Terminal to Hang
+
+**Context:** `ThreadPoolExecutorExample.java` created a pool with `corePoolSize = 2`, `maximumPoolSize = 4`, `keepAliveTime = 10s`, `ArrayBlockingQueue<>(2)`, and `ThreadPoolExecutor.AbortPolicy()`, then submitted 10 tasks in a loop followed by `executorService.shutdown()`.
+
+### What Happened
+
+1. **Capacity Limit Hit on Task 7:**
+   * Maximum concurrent capacity = `maximumPoolSize (4)` + `queue capacity (2)` = **6 tasks**.
+   * Tasks 1, 2, 5, and 6 ran on the 4 worker threads, and tasks 3 and 4 filled the queue.
+   * When the loop tried to submit **task 7**, `AbortPolicy` threw an uncaught `RejectedExecutionException` on the `main` thread.
+2. **`shutdown()` Was Never Reached:**
+   * Because `RejectedExecutionException` crashed `main` inside the loop, execution never reached `executorService.shutdown()`.
+   * The pool stayed in the `RUNNING` state even though `main` had exited.
+3. **Why the JVM / Terminal Did Not Terminate:**
+   * `ThreadPoolExecutor` creates **non-daemon** worker threads by default, and the JVM only exits once all non-daemon threads finish.
+   * After tasks 1–6 completed, the 2 extra threads above `corePoolSize` exited after the `10s` `keepAliveTime`.
+   * However, **the 2 core threads stayed alive forever** waiting on the empty queue (`allowCoreThreadTimeOut` defaults to `false`), keeping the process hanging indefinitely.
+
+### Fix: Always Call `shutdown()` in `finally`
+
+Wrap task submission in `try / finally` so `shutdown()` runs even if a task is rejected, and optionally catch `RejectedExecutionException` per task if you want the loop to keep submitting/handling remaining items:
+
+```java
+try {
+    for (int i = 0; i < 10; i++) {
+        int taskId = i + 1;
+        try {
+            executorService.submit(() -> {
+                // task work
+            });
+        } catch (RejectedExecutionException e) {
+            System.out.println("Task " + taskId + " rejected");
+        }
+    }
+} finally {
+    executorService.shutdown(); // Always runs so core threads can terminate after queued work finishes
+}
+```
+
+---
+
+## `Wait.java` Doubts: `wait()`, `notify()`, and `synchronized`
+
+### 1. Can a waiting thread notify?
+**No.** When a thread calls `wait()`, it pauses in the `WAITING` state and stops executing instructions—so it cannot run `notify()` or `notifyAll()` until another thread wakes (or interrupts) it.
+* In `Wait.java`, calling `resource.run()` inside **both** `t1` and `t2` causes both threads to hit `wait()` and pause forever, so `t2` never reaches `NotifyExample()`.
+
+### 2. Why is `synchronized` used in `Wait.java`?
+* `wait()`, `notify()`, and `notifyAll()` belong to `Object` and **require the calling thread to own that object's monitor lock** (`this` / `resource`). Calling them without `synchronized` throws `IllegalMonitorStateException` at runtime.
+* `wait()` atomically releases the lock while suspending the thread and re-acquires it before returning after `notify()`, preventing race conditions and lost wakeups.
+
+---
+
+## Thread Starvation, Priority & `ThreadPoolExecutor` Fair Scheduling (`ThreadStarvation.java`)
+
+### 1. Why High-Priority Threads Didn't Do More Work Initially
+* **`Thread.sleep()` avoids CPU contention:** Sleeping puts threads into `TIMED_WAITING` (zero CPU usage). Thread priorities are OS scheduler hints for **CPU-bound (`RUNNABLE`)** threads competing for CPU cores.
+* **`synchronized` is unfair:** Java's intrinsic monitor lock does not pick waiting threads by priority.
+* **Unequal work & iteration caps:** Sleeping `20 + (10 * priority)` ms made high-priority threads hold the lock longer, small priorities (`1, 3, 5`) showed little contrast, and a fixed 10-iteration loop capped everyone at 100 completions.
+
+### 2. Why CPU-Bound Priority Contention Produces Millions of Iterations & Starvation
+When switching to pure CPU work (`Math.sqrt` loop) with `while (running)`, **no `sleep`**, **no `synchronized`**, full priority spread (`MIN_PRIORITY = 1`, `NORM_PRIORITY = 5`, `MAX_PRIORITY = 10`), and more threads than CPU cores:
+* **Millions of iterations in 3 seconds:** Each 1,000-step math loop takes microseconds (and HotSpot JIT heavily optimizes fixed loops), so all CPU cores combined execute millions of iterations.
+* **True Starvation on Windows:** Windows maps Java `1 / 5 / 10` directly to `LOWEST / NORMAL / HIGHEST` OS thread priorities. Because threads stay `RUNNABLE` 100% of the time, the OS gives almost all CPU time to High (`10`), leftovers to Medium (`5`), and only tiny anti-starvation bursts to Low (`1`).
+
+### 3. Thread Lifecycle & Why `threads[]` + `join()` Matters
+* **During the `3000 ms` `while (running)` loop:** Worker threads stay `RUNNABLE` (alternating between running on a core and waiting in the OS ready queue) and **never reach `TERMINATED`** until `main` sets `running = false`.
+* **Why `running` must be `volatile`:** Without `volatile`, worker threads could cache `running = true` in CPU registers/caches and never exit the loop.
+* **Why `for (Thread t : threads) { t.join(); }` is needed (vs. just `thread.start()`):**
+  1. Without `join()`, `main` reads `completedTask` while some threads are still mid-iteration and about to increment the counter.
+  2. If you reset `completedTask` and set `running = true` for a second run without `join()`, a starved Low-priority thread from the first run might not check `running` before it flips back to `true`, leaking old threads into the second run.
+
+### 4. `ThreadPoolExecutor` Doubt: Do Queued Tasks Wait or Get Switched Mid-Execution?
+**Queued tasks keep waiting until a worker thread completely finishes its current `task.run()`.**
+
+There are two separate levels of switching:
+1. **OS Scheduler (switches *threads*, not *tasks*):** The OS preempts worker threads on CPU cores every few milliseconds, but when a worker resumes, it continues the **same** `task.run()` call where it left off.
+2. **`ThreadPoolExecutor` Worker Loop (runs one task to completion):**
+   ```java
+   while (task != null || (task = getTask()) != null) {
+       task.run(); // Worker stays bound to this task until run() returns
+   }
+   ```
+   A worker only calls `getTask()` for the next queued task **after `task.run()` returns**.
+
+### 5. Why `while (running)` & `setDaemon(true)` Failed in `workWithPool()`—And the Fair Fix
+* **`t.setDaemon(true)` does NOT make scheduling fair:** It only allows the JVM to exit without calling `shutdown()`.
+* **Why `while (running)` starved queued tasks:** In a 4-thread pool (`corePoolSize = 4`, `maximumPoolSize = 4`), the first 4 `PriorityTask`s (`i = 0, 1, 2, 3` → groups `0, 1, 2, 0`) hold all 4 workers for the entire 3 seconds while tasks `4..29` sit idle in the queue (and Group 0 gets 2 threads while Groups 1 and 2 only get 1).
+* **How to get Fair Scheduling in `ThreadPoolExecutor`:**
+  1. **Use finite units of work (`runOneUnit(group)`)** instead of `while (running)` inside each pooled task, so workers finish quickly and keep pulling from the queue.
+  2. **Use a fair FIFO queue** (`new ArrayBlockingQueue<>(100, true)`) with equal-priority pool threads and `CallerRunsPolicy` (to throttle submission cleanly without OOM).
+  3. **Always call `executor.shutdown()` + `executor.awaitTermination(...)`** so all queued tasks finish before printing results.
+
+
+
+

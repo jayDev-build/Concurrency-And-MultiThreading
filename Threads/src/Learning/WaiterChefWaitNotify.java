@@ -17,6 +17,7 @@ public class WaiterChefWaitNotify {
             try{
                 synchronized (lock){
                     System.out.println("Chef Is Preparing The Food");
+                    sleep(2000);
                     lock.notify();
                     System.out.println("Chef HandOvered the Food to Waiter");
                 }

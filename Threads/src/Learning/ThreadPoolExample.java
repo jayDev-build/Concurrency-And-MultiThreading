@@ -29,6 +29,7 @@ public class ThreadPoolExample {
         ExecutorService threadPool = Executors.newFixedThreadPool(3);
 
         for(int i = 0; i < 10; i++){
+//            System.out.println("task: " + i);
             threadPool.submit(new WorkerThread(i));
         }
 
