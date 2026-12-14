@@ -43,7 +43,7 @@ public class ThreadStarvation {
         while (System.currentTimeMillis() < endTime) {
             int group = (int) (taskIndex++ % 3);
             // Submit finite units of work instead of an infinite loop so tasks share the pool fairly
-            executor.submit(() -> runOneUnit(group));
+            executor.submit(() -> runOneUnit(group));     
         }
 
         executor.shutdown();

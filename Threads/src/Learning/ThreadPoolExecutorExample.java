@@ -19,6 +19,9 @@ public class ThreadPoolExecutorExample {
                     } catch (Exception e) {
                         Thread.currentThread().interrupt();
                     }
+                    System.out.println("Active Threads: " + executorService.getActiveCount());
+                    System.out.println("Queued Tasks: " + executorService.getQueue().size());
+
                 });
             } catch (Exception e) {
                 executorService.shutdown();

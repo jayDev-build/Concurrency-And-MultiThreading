@@ -5,15 +5,15 @@ import java.util.concurrent.Executors;
 
 public class ThreadPoolExample {
 
-    static class WorkerThread implements Runnable{
+    static class WorkerThread implements Runnable {
         private int taskId;
 
-        public WorkerThread(int id){
+        public WorkerThread(int id) {
             this.taskId = id;
         }
 
         @Override
-        public void run(){
+        public void run() {
             System.out.println(Thread.currentThread().getName() + " is processing task: " + taskId);
             try {
                 Thread.sleep(2000); // Simulate task execution time
@@ -28,8 +28,8 @@ public class ThreadPoolExample {
 
         ExecutorService threadPool = Executors.newFixedThreadPool(3);
 
-        for(int i = 0; i < 10; i++){
-//            System.out.println("task: " + i);
+        for (int i = 0; i < 10; i++) {
+            // System.out.println("task: " + i);
             threadPool.submit(new WorkerThread(i));
         }
 
