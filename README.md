@@ -523,6 +523,59 @@ There are two separate levels of switching:
   2. **Use a fair FIFO queue** (`new ArrayBlockingQueue<>(100, true)`) with equal-priority pool threads and `CallerRunsPolicy` (to throttle submission cleanly without OOM).
   3. **Always call `executor.shutdown()` + `executor.awaitTermination(...)`** so all queued tasks finish before printing results.
 
+---
+
+## `execute()` vs. `submit()` & `Future` (`FutureExample.java`)
+
+### 1. `Executor.execute()` vs. `ExecutorService.submit()`
+
+| Feature | `execute(Runnable)` | `submit(Runnable / Callable)` |
+| :--- | :--- | :--- |
+| **Defined in** | `Executor` interface | `ExecutorService` interface |
+| **Task types** | `Runnable` only | `Runnable` and `Callable<T>` |
+| **Return type** | `void` (fire-and-forget) | `Future<?>` / `Future<T>` |
+| **Uncaught exceptions** | Propagates to worker's `UncaughtExceptionHandler` (prints immediately) | **Captured inside the `Future`** (silent until `future.get()` throws `ExecutionException`) |
+
+*(Internally, `submit()` wraps the task in a `FutureTask` and delegates to `execute()`.)*
+
+### 2. Key Notes from `FutureExample.java`
+* **Avoid Naming Collisions:** Never name your class `Future` if importing `java.util.concurrent.Future` (Java rejects importing a class with the same simple name as the class defined in that file). Use a distinct name like `FutureExample`.
+* **Checked Exceptions on `future.get()`:** `future.get()` throws both `InterruptedException` and `ExecutionException`.
+* **How `service.invokeAll(tasks)` Works:**
+  * Submits all `10` `Callable` tasks to the `2`-thread fixed pool (`Executors.newFixedThreadPool(2)`).
+  * **Blocks `main`** until all 10 tasks finish, then returns `List<Future<String>> fts`.
+  * Because `invokeAll()` has already waited for every task, `f.get()` in the loop returns immediately without blocking.
+
+### 3. Streams vs. `for` Loops (and Why `fts.stream()` Is Sequential)
+* **`.stream()` is sequential:** `fts.stream().forEach(...)` runs one item at a time on the calling (`main`) thread—NOT in parallel.
+* **`.parallelStream()` is NOT 1 thread per item:** It uses `ForkJoinPool.commonPool()` (`CPU cores - 1` worker threads), which is designed for CPU-bound work, not blocking calls like `Thread.sleep()` or blocking `future.get()`.
+* **Vertical (Element-by-Element) Execution:** Streams push each element vertically through stateless stages (`filter` → `map` → terminal op) one by one—allowing lazy evaluation and short-circuiting (`findFirst`, `anyMatch`, `limit`). Stateful ops like `sorted()` act as a barrier that buffers upstream elements first.
+* **When a `for-each` loop is cleaner:** Stream lambdas cannot throw checked exceptions, forcing a `try-catch` inside `fts.stream().forEach(...)`. A `for (Future<String> f : fts)` loop lets `main`'s `throws InterruptedException, ExecutionException` handle `f.get()` cleanly.
+
+---
+
+## `ScheduledExecutorService` (`Schedulers.java`)
+
+### 1. Three Scheduling Modes
+
+| Method | Behavior |
+| :--- | :--- |
+| `schedule(task, 3, SECONDS)` | Runs **once** after a 3-second delay. |
+| `scheduleWithFixedDelay(task, 0, 2, SECONDS)` | Waits **2 seconds after the previous run finishes** before starting the next run. |
+| `scheduleAtFixedRate(task, 0, 2, SECONDS)` | Targets a **fixed cadence** (`0s, 2s, 4s, 6s...`). If a run overruns, the next run starts immediately once the current run finishes. |
+
+### 2. Fixed-Rate Overrun & Catch-Up in `Schedulers.java`
+* **No self-overlap:** Even with multiple threads (`newScheduledThreadPool(N)`), a single `scheduleAtFixedRate` task **never runs concurrently with itself**. The next execution is only queued after the current one finishes.
+* **Immediate catch-up when delayed:** In `Schedulers.java` (`period = 2s`), Turn 0 sleeps `5s` (`Thread.sleep(5000)`), missing the `2s` and `4s` scheduled slots. Once Turn 0 finishes at `5s`:
+  * **Turn 1** (`2s` slot) starts **immediately at `5s`** (`0.5s` work → ends ~`5.5s`).
+  * **Turn 2** (`4s` slot) starts **immediately at ~`5.5s`** (`0.5s` work → ends `6s`).
+  * **Turn 3** (`6s` slot) runs at `6s` and resumes the normal `2s` cadence.
+
+### 3. Lambda Scope (`effectively final`) & Time Diffs
+* **Why `AtomicInteger turn` instead of `int turn`:** Lambdas can only capture local variables that are `final` or **effectively final** (never reassigned), so `turn++` inside the lambda fails to compile. `AtomicInteger` keeps the reference unchanged while providing thread-safe `turn.getAndIncrement()`.
+* **Why `System.currentTimeMillis()` instead of `LocalTime.getSecond()`:** `getSecond()` wraps from `59` back to `0` each minute, producing negative time differences; `System.currentTimeMillis() - startMs` measures elapsed time monotonically.
+
+
 
 
 
