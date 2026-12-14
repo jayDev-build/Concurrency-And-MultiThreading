@@ -575,6 +575,42 @@ There are two separate levels of switching:
 * **Why `AtomicInteger turn` instead of `int turn`:** Lambdas can only capture local variables that are `final` or **effectively final** (never reassigned), so `turn++` inside the lambda fails to compile. `AtomicInteger` keeps the reference unchanged while providing thread-safe `turn.getAndIncrement()`.
 * **Why `System.currentTimeMillis()` instead of `LocalTime.getSecond()`:** `getSecond()` wraps from `59` back to `0` each minute, producing negative time differences; `System.currentTimeMillis() - startMs` measures elapsed time monotonically.
 
+---
+
+## `synchronized` & `join()` (`Synchronization.java`)
+
+### 1. Why `SyncCounter.increment()` Needs `synchronized`
+* **`count++` is NOT atomic:** Even though it is one line of Java, it executes in 3 steps: **read `count` → add `1` → write `count` back**. Without synchronization, two threads could read the same value and overwrite each other (lost update).
+* **Object-level mutual exclusion:** Marking `increment()` as `synchronized` forces each thread (`Thread-0` through `Thread-4`) to acquire the intrinsic monitor lock on the shared `SyncCounter` instance (`counter`) before entering.
+  * Each thread runs `Start increment` → `count++` → `End increment` without another thread interleaving inside `increment()`.
+  * The final count is reliably `5`.
+
+### 2. Why `threads[i].join()` Is Used Before `getCount()`
+* Calling `threads[i].join()` pauses **`main` only** (all 5 workers are already running concurrently from `start()`) until every worker thread finishes `run()`.
+* **Prevents premature reads:** Without `join()`, `main` would run `counter.getCount()` immediately while workers are still running and print `0`, `1`, `2`, etc.
+* **Memory visibility (`happens-before`):** When `threads[i].join()` returns, all writes made by `threads[i]` before exiting are guaranteed to be visible to `main`—even though `getCount()` itself is not `synchronized`.
+
+---
+
+## `volatile` Visibility (`Volatile.java`)
+
+### 1. Why `running` Is Marked `volatile`
+* In `Volatile.java`, `workerThread` spins inside `while (running) { counter++; }` (`runTask()`), while `main` sleeps `1000 ms` and calls `ve.stopTask()` (`running = false`).
+* **Without `volatile`:** The JIT compiler or CPU can cache `running = true` in a thread-local CPU register/cache. `workerThread` might never notice `main` set `running = false` and **hang in an infinite loop** (so `threadExample.join()` never returns).
+* **With `volatile`:** Every write to `running` is immediately visible across threads, and every read fetches the latest value from main memory—so `workerThread` detects `false`, exits `runTask()`, and `threadExample.join()` completes cleanly.
+
+### 2. Why `counter` in `runTask()` Does NOT Need `volatile` or `synchronized`
+* `int counter = 0` is a **local variable** inside `runTask()`. Local variables live on `workerThread`'s private Stack and are never shared with `main`.
+
+### 3. `volatile` vs. `synchronized` vs. `Atomic*`
+
+| Mechanism | Guarantees Visibility? | Guarantees Atomicity (`count++`)? | Best Used For |
+| :--- | :--- | :--- | :--- |
+| **`volatile`** | Yes | **No** (read-modify-write still races) | Simple status flags (`running = false`) where one thread writes or writes don't depend on the current value. |
+| **`synchronized`** | Yes | Yes (mutual exclusion via lock) | Multi-step critical sections (`SyncCounter.increment()`), compound invariants, `wait()`/`notify()`. |
+| **`AtomicInteger` / `AtomicLong`** | Yes | Yes (lock-free CPU CAS) | Single shared counters/flags updated concurrently (`completedTask[group].incrementAndGet()`). |
+
+
 
 
 
